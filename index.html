@@ -223,36 +223,53 @@
 
     document.addEventListener('DOMContentLoaded', async () => {
       updateTabelSementara();
-      await loadDaftarTokoSO();
+      try { await loadDaftarTokoSO(); }
+      catch (err) { alert(err.message || 'Gagal memuat daftar toko.'); }
     });
+
+    let tokoSOReadyPromise = null;
 
     async function loadDaftarTokoSO() {
       const select = document.getElementById('pilihTokoSO');
-      try {
-        const res = await callGAS({ action: 'getStores' });
-        if (!res.success) throw new Error(res.message || 'Gagal memuat daftar toko.');
-        const stores = Array.isArray(res.data) ? res.data : [];
-        if (!stores.length) throw new Error('Tidak ada toko pada kolom D sheet Stock&harga.');
-        const saved = localStorage.getItem('so_selected_store') || '';
-        selectedTokoSO = stores.includes(saved) ? saved : stores[0];
-        select.innerHTML = stores.map(store => `<option value="${escapeHtml(store)}">${escapeHtml(store)}</option>`).join('');
-        select.value = selectedTokoSO;
-      } catch (err) {
-        select.innerHTML = '<option value="">Gagal memuat toko</option>';
-        alert(err.message);
-      }
+      if (tokoSOReadyPromise) return tokoSOReadyPromise;
+      tokoSOReadyPromise = (async () => {
+        try {
+          const res = await callGAS({ action: 'getStores' });
+          if (!res.success) throw new Error(res.message || 'Gagal memuat daftar toko.');
+          const stores = Array.isArray(res.data) ? res.data.map(x => String(x || '').trim()).filter(Boolean) : [];
+          if (!stores.length) throw new Error('Tidak ada toko pada kolom D sheet Stock&harga.');
+          const saved = localStorage.getItem('so_selected_store') || '';
+          const preferred = selectedTokoSO || saved;
+          selectedTokoSO = stores.includes(preferred) ? preferred : stores[0];
+          select.innerHTML = stores.map(store => `<option value="${escapeHtml(store)}">${escapeHtml(store)}</option>`).join('');
+          select.value = selectedTokoSO;
+          localStorage.setItem('so_selected_store', selectedTokoSO);
+          return selectedTokoSO;
+        } catch (err) {
+          select.innerHTML = '<option value="">Gagal memuat toko</option>';
+          tokoSOReadyPromise = null;
+          throw err;
+        }
+      })();
+      return tokoSOReadyPromise;
     }
 
     function simpanPilihanToko() {
-      selectedTokoSO = document.getElementById('pilihTokoSO').value;
+      const select = document.getElementById('pilihTokoSO');
+      selectedTokoSO = select ? String(select.value || '').trim() : '';
       if (selectedTokoSO) localStorage.setItem('so_selected_store', selectedTokoSO);
     }
 
-    function pastikanTokoSO() {
+    async function pastikanTokoSO() {
       const select = document.getElementById('pilihTokoSO');
-      selectedTokoSO = select ? select.value : selectedTokoSO;
-      if (!selectedTokoSO) throw new Error('Pilih toko terlebih dahulu.');
-      return selectedTokoSO;
+      let toko = select ? String(select.value || '').trim() : '';
+      if (!toko) toko = String(selectedTokoSO || localStorage.getItem('so_selected_store') || '').trim();
+      if (!toko) toko = String(await loadDaftarTokoSO() || '').trim();
+      if (!toko) throw new Error('Daftar toko belum berhasil dimuat. Muat ulang halaman lalu pilih toko.');
+      selectedTokoSO = toko;
+      if (select && select.options.length && Array.from(select.options).some(o => o.value === toko)) select.value = toko;
+      localStorage.setItem('so_selected_store', toko);
+      return toko;
     }
 
     async function callGAS(payload) {
@@ -513,7 +530,7 @@
       const btn = document.getElementById('btnUpload');
       const originalText = btn.innerHTML;
       let toko;
-      try { toko = pastikanTokoSO(); }
+      try { toko = await pastikanTokoSO(); }
       catch (err) { return alert(err.message); }
       const bedaToko = dataSementara.find(item => item.toko && String(item.toko).toUpperCase() !== String(toko).toUpperCase());
       if (bedaToko) return alert(`Antrean HP berisi barang dari toko ${bedaToko.toko}, sedangkan toko yang dipilih ${toko}. Pilih toko yang sesuai sebelum upload agar data tidak tertukar.`);
@@ -521,7 +538,9 @@
       btn.innerHTML = 'Mengirim seluruh data...';
       btn.disabled = true;
       try {
-        const res = await callGAS({ action: 'saveBulk', data: dataSementara, toko });
+        const tokoFinal = String(toko || selectedTokoSO || localStorage.getItem('so_selected_store') || '').trim();
+        if (!tokoFinal) throw new Error('Pilihan toko belum terbaca. Pilih toko lalu coba upload kembali.');
+        const res = await callGAS({ action: 'saveBulk', data: dataSementara, toko: tokoFinal });
         if (!res.success) throw new Error(res.message || 'Gagal upload data.');
         alert(res.data.message);
         dataSementara = [];
