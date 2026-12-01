@@ -288,6 +288,26 @@ table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;
   .pos-session-open { display: grid; grid-template-columns: 1fr 1fr; }
   .pos-session-open button { grid-column: 1/-1; }
 }
+
+/* Barang Datang: modern history and posted-edit experience */
+#purchasePage .panel{border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.055)}
+#bdDraftPanel{border-color:#dbe6f3;background:linear-gradient(180deg,#fff 0%,#fbfdff 100%)}
+#bdDraftPanel .stat-card{background:linear-gradient(135deg,#f8fbff,#eef5ff);border-color:#dce8f6}
+#bdDraftPanel .stat-card b{color:#163b68}
+#bdDraftPanel .history-tabs button{border:1px solid #dbe3ed;background:#f8fafc}
+#bdDraftPanel .history-tabs button.active{background:#1764c0;border-color:#1764c0;color:#fff}
+#bdDraftPanel table{min-width:1120px}
+#bdDraftPanel tbody tr:hover{background:#f7faff}
+.bd-admin-edit-banner{display:none;margin:0 0 14px;padding:13px 15px;border:1px solid #f5cf83;background:linear-gradient(135deg,#fff8e8,#fffdf6);border-radius:11px;color:#854d0e;font-size:13px}
+.bd-admin-edit-banner strong{display:block;margin-bottom:3px;color:#78350f}
+#bdAdminEditPostedButton{background:linear-gradient(135deg,#7c3aed,#5b21b6);color:#fff}
+#bdAdminEditPostedButton:hover:not(:disabled){filter:brightness(1.06)}
+.bd-edit-field{width:105px;padding:7px 8px;font-size:12px}
+.bd-edit-field.cost{width:125px}
+.bd-edit-field.price{width:125px}
+.bd-history-action{white-space:nowrap}
+@media(max-width:600px){#purchasePage .panel{padding:13px}.bd-admin-edit-banner{font-size:12px}}
+
 </style>
 </head>
 <body>
@@ -533,6 +553,9 @@ table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;
         <div id="bdHistoryDetail" style="display:none;margin-top:14px;"></div>
       </div>
 
+      <div class="bd-admin-edit-banner" id="bdAdminEditBanner" role="status">
+        <strong>✏️ Mode koreksi transaksi Posted — Master Admin</strong>Perubahan akan dikirim ke Supabase melalui RPC khusus. Saldo stok dikoreksi berdasarkan selisih Qty Fisik dan perubahan dicatat di audit. Lokasi dokumen tidak dapat diubah.
+      </div>
       <div class="panel">
         <h3 style="margin-top:0;" id="bdFormTitle">Informasi Penerimaan — Dokumen Baru</h3>
         <div class="grid">
@@ -561,7 +584,7 @@ table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;
         </div>
         <div class="tablewrap" style="margin-top:18px;">
           <table>
-            <thead><tr><th>SKU / Barang</th><th>Qty Surat Jalan</th><th>Qty Fisik</th><th>Selisih</th><th>Harga Beli</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>SKU / Barang</th><th>Qty Surat Jalan</th><th>Qty Fisik</th><th>Selisih</th><th>Harga Beli</th><th>Harga Jual</th><th>Aksi</th></tr></thead>
             <tbody id="bdCartRows"><tr><td colspan="6" style="padding:15px;text-align:center;">Belum ada barang.</td></tr></tbody>
           </table>
         </div>
@@ -572,6 +595,7 @@ table{width:100%;border-collapse:collapse;min-width:780px}th,td{text-align:left;
         <div class="actions">
           <button id="bdSaveButton" class="primary" onclick="bdSaveDraft()">Simpan Draft</button>
           <button id="bdPostButton" class="success" onclick="bdPostDocument()" disabled>Posting Barang Datang</button>
+          <button id="bdAdminEditPostedButton" type="button" onclick="bdSavePostedEdit()" style="display:none;" >Simpan Koreksi Posted</button>
           <button id="bdCancelEditButton" onclick="bdStartNew()" style="display:none;">Batal Edit / Dokumen Baru</button>
           <button type="button" onclick="bdPrintDocument()">Unduh PDF Surat Jalan</button>
         </div>
@@ -2415,6 +2439,7 @@ let bdCurrentDocumentId = null;
 let bdSavedProductIds = new Set();
 let bdIsSaved = false;
 let bdIsPosted = false;
+let bdIsAdminEditingPosted = false;
 let bdLookupCache = { locations: [], suppliers: [] };
 let bdHistoryData = [];
 let bdHistoryFilter = "all";
@@ -2486,7 +2511,8 @@ function bdRenderHistory() {
       const loc = bdLookupCache.locations.find(x => x.id === d.location_id);
       const supLabel = sup ? `${sup.supplier_code} - ${sup.supplier_name}` : (d.supplier_id || "—");
       const locLabel = loc ? `${loc.code} - ${loc.name}` : (d.location_id || "—");
-      const action = d.status === "draft" ? `<button data-load-draft="${d.id}">Edit</button> <button class="danger" data-cancel-draft="${d.id}">Batal</button>` : `<button data-view-history="${d.id}">Detail</button>`;
+      const canEditPosted = currentProfile?.role === "master_admin";
+      const action = d.status === "draft" ? `<button class="bd-history-action" data-load-draft="${d.id}">Edit Draft</button> <button class="danger bd-history-action" data-cancel-draft="${d.id}">Batal</button>` : `<button class="bd-history-action" data-view-history="${d.id}">Detail</button>${d.status === "posted" && canEditPosted ? ` <button class="bd-history-action" data-edit-posted="${d.id}" style="background:#ede9fe;color:#5b21b6">✏️ Edit Posted</button>` : ""}`;
       return `<tr class="draft-row ${bdCurrentDocumentId === d.id ? "active" : ""}" data-draft-id="${d.id}">
         <td>${start + index + 1}</td>
         <td><b title="${esc(d.id)}">${esc(bdDocLabel(d))}</b></td>
@@ -2523,8 +2549,15 @@ async function bdViewHistory(docId) {
     if (error) throw error;
     const ids = [...new Set((items || []).map(x => x.product_id))]; let pmap = {};
     if (ids.length) { const { data: ps, error: pe } = await client.from("products").select("id,sku,name").in("id", ids); if (pe) throw pe; (ps || []).forEach(x => pmap[x.id] = x); }
+    let auditHtml = "";
+    if (currentProfile?.role === "master_admin") {
+      const { data: audits, error: auditErr } = await client.from("stock_document_edit_audit").select("edited_by,edited_at,action").eq("document_id", docId).order("edited_at", { ascending:false }).limit(10);
+      if (!auditErr && audits?.length) auditHtml = `<div style="margin-top:14px"><h3 style="font-size:14px">Riwayat Koreksi (Audit)</h3><div class="tablewrap"><table style="min-width:500px"><thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th></tr></thead><tbody>${audits.map(a=>`<tr><td>${esc(new Date(a.edited_at).toLocaleString("id-ID"))}</td><td>${esc(a.edited_by||"—")}</td><td>${esc(a.action||"edit")}</td></tr>`).join("")}</tbody></table></div></div>`;
+      else if (auditErr) auditHtml = `<p class="muted" style="margin-top:12px">Riwayat audit belum dapat dibaca: ${esc(auditErr.message)}</p>`;
+      else auditHtml = `<p class="muted" style="margin-top:12px">Belum ada riwayat koreksi.</p>`;
+    }
     box.innerHTML = `<div class="toolbar"><h3 style="margin:0">Detail ${esc(bdDocLabel(d))} — ${bdStatusText(d.status)}</h3><div class="right"><button type="button" onclick="$('bdHistoryDetail').style.display='none'">Tutup</button></div></div><p class="muted">Pengirim: ${esc(d.sender_name||'—')} · Penerima: ${esc(d.receiver_name||'—')}</p>
-      <div class="tablewrap"><table><thead><tr><th>SKU</th><th>Nama Barang</th><th>Qty Surat Jalan</th><th>Qty Fisik</th><th>Selisih</th><th>Harga Beli</th></tr></thead><tbody>${(items || []).map(i => `<tr><td>${esc(pmap[i.product_id]?.sku || "—")}</td><td>${esc(pmap[i.product_id]?.name || "—")}</td><td>${esc(i.qty)}</td><td>${esc(i.qty_received ?? i.qty)}</td><td>${Number(i.qty_received ?? i.qty)-Number(i.qty||0)}</td><td>${Number(i.unit_cost || 0).toLocaleString("id-ID")}</td></tr>`).join("") || '<tr><td colspan="6">Tidak ada detail.</td></tr>'}</tbody></table></div>`;
+      <div class="tablewrap"><table><thead><tr><th>SKU</th><th>Nama Barang</th><th>Qty Surat Jalan</th><th>Qty Fisik</th><th>Selisih</th><th>Harga Beli</th></tr></thead><tbody>${(items || []).map(i => `<tr><td>${esc(pmap[i.product_id]?.sku || "—")}</td><td>${esc(pmap[i.product_id]?.name || "—")}</td><td>${esc(i.qty)}</td><td>${esc(i.qty_received ?? i.qty)}</td><td>${Number(i.qty_received ?? i.qty)-Number(i.qty||0)}</td><td>${Number(i.unit_cost || 0).toLocaleString("id-ID")}</td></tr>`).join("") || '<tr><td colspan="6">Tidak ada detail.</td></tr>'}</tbody></table></div>${auditHtml}`;
   } catch (e) { box.innerHTML = `<p style="color:#991b1b">Gagal memuat detail: ${esc(e.message)}</p>`; }
 }
 async function bdLoadDraft(docId) {
@@ -2533,7 +2566,7 @@ async function bdLoadDraft(docId) {
     const { data: doc, error: docErr } = await client.from("stock_documents").select("*").eq("id", docId).maybeSingle();
     if (docErr) throw docErr;
     if (!doc) { notify("Dokumen tidak ditemukan.", "err"); return; }
-    if (doc.status === "posted") { notify("Dokumen sudah diposting, tidak bisa diedit.", "err"); return; }
+    if (doc.status === "posted") { notify("Dokumen posted hanya dapat dikoreksi melalui fitur Edit Posted oleh Master Admin.", "err"); return; }
     if (doc.status !== "draft") { notify("Dokumen tidak dapat diedit (status: " + doc.status + ").", "err"); return; }
     const { data: { user } } = await client.auth.getUser();
     const ownerField = doc.user_id ?? doc.created_by ?? null;
@@ -2542,7 +2575,8 @@ async function bdLoadDraft(docId) {
     if (itemErr) throw itemErr;
     const productIds = (items || []).map(i => i.product_id); let productMap = {};
     if (productIds.length) { const { data: prods, error: prodErr } = await client.from("products").select("id,sku,name").in("id", productIds); if (prodErr) throw prodErr; (prods || []).forEach(p => productMap[p.id] = p); }
-    bdCurrentDocumentId = doc.id; bdIsSaved = true; bdIsPosted = false;
+    bdCurrentDocumentId = doc.id; bdIsSaved = true; bdIsPosted = false; bdIsAdminEditingPosted = false;
+    $("bdLocation").disabled = false; $("bdSaveButton").style.display = "inline-block"; $("bdPostButton").style.display = "inline-block"; $("bdAdminEditPostedButton").style.display = "none"; $("bdAdminEditBanner").style.display = "none"; $("bdCancelEditButton").textContent = "Batal Edit / Dokumen Baru";
     bdSavedProductIds = new Set((items || []).map(i => i.product_id));
     bdCart = (items || []).map(i => ({ product_id: i.product_id, sku: productMap[i.product_id]?.sku || "—", name: productMap[i.product_id]?.name || "—", qty: Number(i.qty), qty_received: Number(i.qty_received ?? i.qty), unit_cost: Number(i.unit_cost) }));
     $("bdLocation").value = doc.location_id || ""; $("bdSupplier").value = doc.supplier_id || ""; $("bdReference").value = doc.reference_no || ""; $("bdDate").value = doc.received_at || ""; $("bdSender").value = doc.sender_name || ""; $("bdReceiver").value = doc.receiver_name || ""; $("bdNotes").value = doc.notes || "";
@@ -2558,8 +2592,57 @@ async function bdLoadDraft(docId) {
     window.scrollTo({ top: 0, behavior: "smooth" }); notify("Draft dimuat.", "ok");
   } catch (e) { notify("Gagal memuat draft: " + e.message, "err"); }
 }
+async function bdLoadPostedForAdminEdit(docId) {
+  if (currentProfile?.role !== "master_admin") { notify("Edit Posted hanya untuk Master Admin.", "err"); return; }
+  try {
+    notify("Memuat transaksi posted untuk koreksi…", "ok");
+    const { data: doc, error: docErr } = await client.from("stock_documents").select("*").eq("id", docId).maybeSingle();
+    if (docErr) throw docErr;
+    if (!doc || doc.transaction_type !== "purchase_in" || doc.status !== "posted") throw new Error("Dokumen bukan Barang Datang berstatus Posted.");
+    const { data: items, error: itemErr } = await client.from("stock_document_items").select("id,product_id,qty,qty_received,unit_cost,unit_price,notes").eq("document_id", docId);
+    if (itemErr) throw itemErr;
+    const ids = [...new Set((items || []).map(i => i.product_id))];
+    let productMap = {};
+    if (ids.length) { const { data: productsFound, error: productErr } = await client.from("products").select("id,sku,name,selling_price").in("id", ids); if (productErr) throw productErr; (productsFound || []).forEach(p => productMap[p.id] = p); }
+    bdCurrentDocumentId = doc.id; bdIsSaved = true; bdIsPosted = true; bdIsAdminEditingPosted = true;
+    bdSavedProductIds = new Set((items || []).map(i => i.product_id));
+    bdCart = (items || []).map(i => ({ product_id:i.product_id, sku:productMap[i.product_id]?.sku || "—", name:productMap[i.product_id]?.name || "—", qty:Number(i.qty), qty_received:Number(i.qty_received ?? i.qty), unit_cost:Number(i.unit_cost || 0), unit_price:Number(i.unit_price || 0), notes:i.notes || null }));
+    $("bdLocation").value = doc.location_id || ""; $("bdSupplier").value = doc.supplier_id || ""; $("bdReference").value = doc.reference_no || ""; $("bdDate").value = doc.received_at || ""; $("bdSender").value = doc.sender_name || ""; $("bdReceiver").value = doc.receiver_name || ""; $("bdNotes").value = doc.notes || "";
+    $("bdLocation").disabled = true;
+    $("bdFormTitle").textContent = "Koreksi Transaksi Posted — " + bdDocLabel(doc);
+    $("bdStatus").textContent = "Mode koreksi Master Admin · Status Posted tetap dipertahankan.";
+    $("bdSaveButton").style.display = "none"; $("bdPostButton").style.display = "none"; $("bdAdminEditPostedButton").style.display = "inline-block"; $("bdAdminEditPostedButton").disabled = false;
+    $("bdCancelEditButton").style.display = "inline-block"; $("bdCancelEditButton").textContent = "Batal Koreksi";
+    ["bdBarcode","bdQty","bdQtyReceived","bdCost","bdFindButton"].forEach(id => { $(id).disabled = false; });
+    $("bdAddButton").disabled = true; bdSelectedProduct = null; $("bdProductInfo").textContent = "Cari SKU/barcode untuk menambahkan barang ke dokumen koreksi.";
+    $("bdAdminEditBanner").style.display = "block"; bdRenderCart();
+    document.querySelectorAll("#bdDraftRows tr").forEach(tr => tr.classList.toggle("active", tr.dataset.draftId === docId));
+    window.scrollTo({ top: 0, behavior: "smooth" }); notify("Transaksi posted dimuat. Periksa Qty Fisik sebelum menyimpan koreksi.", "ok");
+  } catch (e) { notify("Gagal memuat transaksi posted: " + e.message, "err"); }
+}
+async function bdSavePostedEdit() {
+  if (!bdIsAdminEditingPosted || currentProfile?.role !== "master_admin" || !bdCurrentDocumentId) { notify("Mode koreksi tidak aktif atau akses ditolak.", "err"); return; }
+  if (!bdCart.length) { notify("Dokumen harus memiliki minimal satu barang.", "err"); return; }
+  const items = bdCart.map(i => ({ product_id:i.product_id, qty:Number(i.qty), qty_received:Number(i.qty_received ?? i.qty), unit_cost:Number(i.unit_cost || 0), unit_price:Number(i.unit_price || 0), notes:i.notes || null }));
+  if (items.some(i => !i.product_id || !Number.isFinite(i.qty) || i.qty <= 0 || !Number.isFinite(i.qty_received) || i.qty_received < 0 || !Number.isFinite(i.unit_cost) || i.unit_cost < 0 || !Number.isFinite(i.unit_price) || i.unit_price < 0)) { notify("Periksa Qty Surat Jalan, Qty Fisik, Harga Beli, dan Harga Jual.", "err"); return; }
+  if (!confirm("Simpan koreksi transaksi Posted? Saldo stok akan disesuaikan berdasarkan selisih Qty Fisik dan perubahan akan masuk audit.")) return;
+  const btn = $("bdAdminEditPostedButton"); btn.disabled = true; btn.textContent = "Menyimpan koreksi…";
+  try {
+    const { data, error } = await client.rpc("rms_admin_edit_posted_purchase", {
+      p_document_id:bdCurrentDocumentId, p_supplier_id:$("bdSupplier").value || null, p_reference_no:$("bdReference").value.trim() || null,
+      p_notes:$("bdNotes").value.trim() || null, p_sender_name:$("bdSender").value.trim() || null, p_receiver_name:$("bdReceiver").value.trim() || null,
+      p_received_at:$("bdDate").value || null, p_items:items
+    });
+    if (error) throw error;
+    notify(data?.message || "Koreksi transaksi posted berhasil disimpan.", "ok");
+    bdResetForm(); $("bdFormTitle").textContent = "Informasi Penerimaan — Dokumen Baru"; $("bdCancelEditButton").style.display = "none";
+    await bdLoadHistory(); await loadProducts();
+  } catch (e) { notify("Koreksi gagal: " + e.message, "err"); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = "Simpan Koreksi Posted"; } }
+}
+
 async function bdFindProduct() {
-  if (bdIsPosted) return;
+  if (bdIsPosted && !bdIsAdminEditingPosted) return;
   const keyword = $("bdBarcode").value.trim(); if (!keyword) { notify("Masukkan barcode atau SKU terlebih dahulu.", "err"); return; }
   const findButton = $("bdFindButton"); findButton.disabled = true; findButton.textContent = "Mencari...";
   try {
@@ -2577,7 +2660,7 @@ async function bdFindProduct() {
   finally { findButton.disabled = false; findButton.textContent = "Cari Barang"; }
 }
 function bdAddToCart() {
-  if (bdIsPosted) return;
+  if (bdIsPosted && !bdIsAdminEditingPosted) return;
   if (!bdSelectedProduct) { notify("Cari barang terlebih dahulu.", "err"); return; }
   const qty = Number($("bdQty").value); const receivedRaw = $("bdQtyReceived").value.trim(); const qtyReceived = receivedRaw === "" ? qty : Number(receivedRaw); const cost = Number($("bdCost").value);
   if (!Number.isFinite(qty) || qty <= 0) { notify("Qty Surat Jalan harus > 0.", "err"); return; }
@@ -2591,24 +2674,34 @@ function bdAddToCart() {
   bdRenderCart(); $("bdBarcode").focus();
 }
 function bdUpdatePhysicalQty(index, value) {
-  if (bdIsPosted || !bdCart[index]) return;
+  if ((bdIsPosted && !bdIsAdminEditingPosted) || !bdCart[index]) return;
   const qty = Number(value); if (!Number.isFinite(qty) || qty < 0) { notify("Qty Fisik tidak boleh negatif.", "err"); bdRenderCart(); return; }
   bdCart[index].qty_received = qty; bdIsSaved = false; $("bdPostButton").disabled = true;
   const diff = $("bdDiff" + index); if (diff) diff.textContent = qty - Number(bdCart[index].qty || 0);
 }
 function bdRenderCart() {
   const tbody = $("bdCartRows");
-  if (!bdCart.length) { tbody.innerHTML = '<tr><td colspan="6" style="padding:15px;text-align:center;">Belum ada barang.</td></tr>'; return; }
+  if (!bdCart.length) { tbody.innerHTML = '<tr><td colspan="7" style="padding:15px;text-align:center;">Belum ada barang.</td></tr>'; return; }
+  const editablePosted = bdIsAdminEditingPosted && currentProfile?.role === "master_admin";
+  const locked = bdIsPosted && !editablePosted;
   tbody.innerHTML = bdCart.map((item, index) => `
     <tr>
       <td>${esc(item.sku)} - ${esc(item.name)}</td>
       <td>${esc(item.qty)}</td>
-      <td><input type="number" min="0" step="any" value="${Number(item.qty_received ?? item.qty)}" onchange="bdUpdatePhysicalQty(${index},this.value)" style="width:90px;" ${bdIsPosted ? "disabled" : ""}></td>
+      <td><input type="number" min="0" step="any" value="${Number(item.qty_received ?? item.qty)}" onchange="bdUpdatePhysicalQty(${index},this.value)" style="width:90px;" ${locked ? "disabled" : ""}></td>
       <td><span id="bdDiff${index}">${Number(item.qty_received ?? item.qty)-Number(item.qty)}</span></td>
-      <td>${Number(item.unit_cost).toLocaleString("id-ID")}</td>
-      <td><button data-bd-remove="${index}" ${bdIsPosted ? "disabled" : ""}>Hapus</button></td>
+      <td>${editablePosted ? `<input class="bd-edit-field cost" type="number" min="0" step="any" value="${Number(item.unit_cost||0)}" onchange="bdUpdatePostedItemField(${index},'unit_cost',this.value)">` : Number(item.unit_cost||0).toLocaleString("id-ID")}</td>
+      <td>${editablePosted ? `<input class="bd-edit-field price" type="number" min="0" step="any" value="${Number(item.unit_price||0)}" onchange="bdUpdatePostedItemField(${index},'unit_price',this.value)">` : Number(item.unit_price||0).toLocaleString("id-ID")}</td>
+      <td><button data-bd-remove="${index}" ${locked ? "disabled" : ""}>Hapus</button></td>
     </tr>`).join("");
 }
+function bdUpdatePostedItemField(index, field, value) {
+  if (!bdIsAdminEditingPosted || currentProfile?.role !== "master_admin" || !bdCart[index]) return;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) { notify("Nilai harga tidak valid.", "err"); bdRenderCart(); return; }
+  bdCart[index][field] = n;
+}
+
 async function bdSaveDraft() {
   if (bdIsPosted) { notify("Dokumen sudah diposting.", "err"); return; }
   if (!bdCart.length) { notify("Masukkan minimal satu barang.", "err"); return; }
@@ -2669,7 +2762,8 @@ function bdStartNew() {
   document.querySelectorAll("#bdDraftRows tr").forEach(tr => tr.classList.remove("active"));
 }
 function bdResetForm() {
-  bdSelectedProduct = null; bdCart = []; bdCurrentDocumentId = null; bdSavedProductIds = new Set(); bdIsSaved = false; bdIsPosted = false;
+  bdSelectedProduct = null; bdCart = []; bdCurrentDocumentId = null; bdSavedProductIds = new Set(); bdIsSaved = false; bdIsPosted = false; bdIsAdminEditingPosted = false;
+  $("bdLocation").disabled = false; $("bdSaveButton").style.display = "inline-block"; $("bdPostButton").style.display = "inline-block"; $("bdAdminEditPostedButton").style.display = "none"; $("bdAdminEditBanner").style.display = "none"; $("bdCancelEditButton").textContent = "Batal Edit / Dokumen Baru";
   ["bdReference","bdSender","bdReceiver","bdNotes","bdBarcode","bdQty","bdQtyReceived","bdCost"].forEach(id => { $(id).value = ""; });
   $("bdDate").value = new Date().toLocaleDateString("en-CA");
   $("bdLocation").value = ""; $("bdSupplier").value = "";
@@ -2683,13 +2777,14 @@ function bdResetForm() {
 document.getElementById("bdCartRows").addEventListener("click", e => {
   const idx = e.target.dataset.bdRemove;
   if (idx === undefined) return;
-  if (bdIsPosted) return;
+  if (bdIsPosted && !bdIsAdminEditingPosted) return;
   bdCart.splice(Number(idx), 1); bdRenderCart();
 });
 document.getElementById("bdDraftRows").addEventListener("click", e => {
   const loadBtn = e.target.closest("button[data-load-draft]"); if (loadBtn) { e.stopPropagation(); bdLoadDraft(loadBtn.dataset.loadDraft); return; }
   const cancelBtn = e.target.closest("button[data-cancel-draft]"); if (cancelBtn) { e.stopPropagation(); bdCancelDraft(cancelBtn.dataset.cancelDraft); return; }
   const viewBtn = e.target.closest("button[data-view-history]"); if (viewBtn) { e.stopPropagation(); bdViewHistory(viewBtn.dataset.viewHistory); return; }
+  const editPostedBtn = e.target.closest("button[data-edit-posted]"); if (editPostedBtn) { e.stopPropagation(); bdLoadPostedForAdminEdit(editPostedBtn.dataset.editPosted); return; }
   const row = e.target.closest("tr[data-draft-id]"); if (row) bdLoadDraft(row.dataset.draftId);
 });
 
